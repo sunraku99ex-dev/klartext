@@ -1,4 +1,4 @@
-import type { Level } from './prompt'
+import { parseAnswer, splitAnswer, type Level } from './prompt'
 
 export type { Level }
 
@@ -10,7 +10,7 @@ export interface Converted {
 }
 
 export const FAILED_PART = '[This part could not be simplified – please try again.]'
-const MAX_CHUNK = 1800
+const MAX_CHUNK = 4000
 
 /** Splits at blank lines so each request stays small. */
 export function splitIntoChunks(text: string, max = MAX_CHUNK): string[] {
@@ -29,15 +29,39 @@ export function splitIntoChunks(text: string, max = MAX_CHUNK): string[] {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
-async function simplify(text: string, level: Level, onStatus: (s: string) => void): Promise<{ de: string; en: string }> {
+type Parts = { de: string; en: string }
+
+/** Reads the server-sent events and reports the text so far after every piece. */
+async function readStream(res: Response, onText: (text: string) => void): Promise<string> {
+  const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader()
+  let buffer = ''
+  let text = ''
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) return text
+    buffer += value
+    const lines = buffer.split('\n')
+    buffer = lines.pop()!
+    for (const line of lines) {
+      if (!line.startsWith('data:') || line.includes('[DONE]')) continue
+      const delta = JSON.parse(line.slice(5)).choices?.[0]?.delta?.content
+      if (delta) {
+        text += delta
+        onText(text)
+      }
+    }
+  }
+}
+
+async function simplify(text: string, level: Level, onStatus: (s: string) => void, onPartial: (p: Parts) => void): Promise<Parts> {
   for (let attempt = 1; ; attempt++) {
     const res = await fetch('api/simplify', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text, level }),
     })
+    if (res.ok) return parseAnswer(await readStream(res, (t) => onPartial(splitAnswer(t))))
     const data = await res.json()
-    if (res.ok) return data
     if (res.status !== 429 || attempt >= 4) throw new Error(data.error ?? `Error ${res.status}`)
     // The free AI tier allows about one reply every 45 s; the API says how long to wait.
     for (let wait = data.retryAfter + 2; wait > 0; wait--) {
@@ -55,16 +79,26 @@ export async function googleTranslate(text: string): Promise<string> {
   return (data[0] as [string][]).map((s) => s[0]).join('').replace(/\u200b/g, '')
 }
 
-export async function convert(text: string, level: Level, onStatus: (s: string) => void): Promise<Converted> {
+export async function convert(
+  text: string,
+  level: Level,
+  onStatus: (s: string) => void,
+  onPartial: (c: Converted) => void,
+): Promise<Converted> {
   const chunks = splitIntoChunks(text)
   const de: string[] = []
   const en: string[] = []
   let fallback = false
+  const join = (extra?: Parts): Converted => ({
+    de: [...de, extra?.de ?? ''].filter(Boolean).join('\n\n'),
+    en: [...en, extra?.en ?? ''].filter(Boolean).join('\n\n'),
+    fallback,
+  })
   for (const [i, chunk] of chunks.entries()) {
     const prefix = chunks.length > 1 ? `Part ${i + 1} of ${chunks.length}: ` : ''
-    onStatus(prefix + 'simplifying and translating…')
+    onStatus(prefix + 'writing…')
     try {
-      const r = await simplify(chunk, level, (s) => onStatus(prefix + s))
+      const r = await simplify(chunk, level, (s) => onStatus(prefix + s), (p) => onPartial(join(p)))
       de.push(r.de)
       en.push(r.en)
     } catch {
@@ -72,6 +106,7 @@ export async function convert(text: string, level: Level, onStatus: (s: string) 
       de.push(FAILED_PART)
       en.push(await googleTranslate(chunk))
     }
+    onPartial(join())
   }
-  return { de: de.join('\n\n'), en: en.join('\n\n'), fallback }
+  return join()
 }

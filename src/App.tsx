@@ -4,6 +4,7 @@ import { convert, FAILED_PART, type Converted, type Level } from './lib/convert'
 import { EXAMPLES } from './lib/examples'
 
 const saved = <T extends string>(key: string, fallback: T) => (localStorage.getItem(key) as T) ?? fallback
+const LEVELS: Record<Level, string> = { B1: 'Einfache Sprache · B1', A2: 'Leichte Sprache · A2' }
 
 export default function App() {
   const [input, setInput] = useState(() => localStorage.getItem('klartext-input') ?? '')
@@ -20,7 +21,7 @@ export default function App() {
     setResult(null)
     localStorage.setItem('klartext-input', input)
     try {
-      const r = await convert(input, level, setStatus)
+      const r = await convert(input, level, setStatus, setResult)
       setResult(r)
       setStatus(r.fallback ? 'Some parts could not be simplified. English used Google Translate there.' : '')
     } catch (e) {
@@ -40,11 +41,10 @@ export default function App() {
       <header>
         <div className="brand">
           <span className="logo">K</span>
-          <div>
-            <h1>KlarText</h1>
-            <p>Turn complicated German into simple German and plain English.</p>
-          </div>
+          <span className="wordmark">KlarText</span>
         </div>
+        <h1>Complicated German, <em>made clear.</em></h1>
+        <p className="lead">Rewrite letters, contracts and news in simple German and plain English, and see how much easier they become.</p>
       </header>
 
       <section className="card">
@@ -69,7 +69,7 @@ export default function App() {
           <div className="segmented" role="radiogroup" aria-label="Simple German level">
             {(['B1', 'A2'] as Level[]).map((l) => (
               <button key={l} className={level === l ? 'on' : ''} onClick={() => chooseLevel(l)} role="radio" aria-checked={level === l}>
-                {l === 'B1' ? 'Einfache Sprache · B1' : 'Leichte Sprache · A2'}
+                {LEVELS[l]}
               </button>
             ))}
           </div>
@@ -108,7 +108,7 @@ function Output({ title, lang, text, busy, compareTo }: {
   compareTo?: Stats | null
 }) {
   const [copied, setCopied] = useState(false)
-  const stats = useMemo(() => (text && !text.includes(FAILED_PART) ? analyze(text, lang) : null), [text, lang])
+  const stats = useMemo(() => (text && !busy && !text.includes(FAILED_PART) ? analyze(text, lang) : null), [text, lang, busy])
 
   async function copy() {
     await navigator.clipboard.writeText(text ?? '')
@@ -124,10 +124,10 @@ function Output({ title, lang, text, busy, compareTo }: {
         {stats && <Score stats={stats} delta={compareTo ? stats.score - compareTo.score : undefined} />}
         <button className="ghost" onClick={copy} disabled={!text}>{copied ? 'Copied ✓' : 'Copy'}</button>
       </div>
-      {busy ? (
+      {text ? (
+        <div className={`text ${busy ? 'writing' : ''}`} lang={lang}>{text}</div>
+      ) : busy ? (
         <div className="skeleton"><i /><i /><i /><i /></div>
-      ) : text ? (
-        <div className="text" lang={lang}>{text}</div>
       ) : (
         <p className="empty">The result appears here.</p>
       )}
@@ -137,9 +137,9 @@ function Output({ title, lang, text, busy, compareTo }: {
 }
 
 function Score({ stats, delta }: { stats: Stats; delta?: number }) {
-  const hue = Math.round(stats.score * 1.2)
+  const tone = stats.score >= 60 ? 'good' : stats.score >= 40 ? 'mid' : 'low'
   return (
-    <span className="score" style={{ '--hue': hue } as React.CSSProperties} title="Reading ease, 0–100">
+    <span className={`score ${tone}`} title="Reading ease, 0–100">
       {stats.score} · {stats.label}
       {delta !== undefined && delta !== 0 && <b>{delta > 0 ? ` +${delta}` : ` ${delta}`}</b>}
     </span>

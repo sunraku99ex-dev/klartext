@@ -7,7 +7,7 @@ function apiInDev(): Plugin {
     name: 'api-in-dev',
     configureServer(server) {
       server.middlewares.use('/api/simplify', async (req, res) => {
-        const { default: handler } = await server.ssrLoadModule('/netlify/functions/simplify.ts')
+        const { default: handler } = await server.ssrLoadModule('/netlify/edge-functions/simplify.ts')
         const body: Buffer[] = []
         for await (const chunk of req) body.push(chunk)
         const response: Response = await handler(
@@ -17,8 +17,9 @@ function apiInDev(): Plugin {
           }),
         )
         res.statusCode = response.status
-        res.setHeader('Content-Type', 'application/json')
-        res.end(await response.text())
+        res.setHeader('Content-Type', response.headers.get('Content-Type') ?? 'application/json')
+        for await (const piece of response.body ?? []) res.write(piece)
+        res.end()
       })
     },
   }

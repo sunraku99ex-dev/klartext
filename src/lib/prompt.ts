@@ -22,8 +22,18 @@ Answer in exactly this format and nothing else:
 (English)`
 }
 
+/** Reads the answer while it is still arriving: text before ===EN=== is German, after it English. */
+export function splitAnswer(answer: string): { de: string; en: string } {
+  const start = answer.search(/===\s*DE\s*===/)
+  if (start < 0) return { de: '', en: '' }
+  const body = answer.slice(start).replace(/^===\s*DE\s*===/, '')
+  const [de, en = ''] = body.split(/===\s*EN\s*===/)
+  return { de: de.replace(/=+\s*E?N?\s*$/, '').trim(), en: en.trim() }
+}
+
 export function parseAnswer(answer: string): { de: string; en: string } {
-  const m = answer.match(/===\s*DE\s*===\s*([\s\S]*?)===\s*EN\s*===\s*([\s\S]*)/)
-  if (!m) throw new Error('The AI answer had an unexpected format')
-  return { de: m[1].trim(), en: m[2].trim() }
+  if (!/===\s*EN\s*===/.test(answer)) throw new Error('The AI answer had an unexpected format')
+  const r = splitAnswer(answer)
+  if (!r.de || !r.en) throw new Error('The AI answer was incomplete')
+  return r
 }
